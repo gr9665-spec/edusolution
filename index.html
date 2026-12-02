@@ -9609,7 +9609,7 @@ function appendMemoPresetIdx(g,i){ const x=tplPresets(g)[i]; if(x) appendMemoPre
 // 비고 문구 안의 '자격증(…)' 부분을 이 플랜 자격증란에 적힌 자격증 이름으로 바꿈 (자격증란이 비어 있으면 문구 그대로)
 function planCertNames(p){ const n=[]; ((p&&p.specials)||[]).filter(sp=>sp&&sp.type==='cert').forEach(sp=>certGroups(sp).forEach(g=>{ const v=String(g.name||'').trim(); if(v&&v!=='자격증'&&!n.includes(v)) n.push(v); })); return n; }
 function certPresetText(t,p){ const n=planCertNames(p); if(!n.length||!/자격증\s*\(/.test(t)) return t; return String(t).replace(/자격증\s*\([^)]*\)/,'자격증('+n.join(', ')+')'); }
-function certPresetLabel(x,p){ const n=planCertNames(p); if(!n.length||!/자격증\s*\(/.test(x.t)) return x.l; const sp=String(x.l).indexOf(' '); const rest=sp>=0?String(x.l).slice(sp):''; const AB={'컴퓨터활용능력':'컴활','워드프로세서':'워드','사회조사분석사':'사조사','정보처리':'정처','한국사능력':'한국사'}; const short=v=>{ const k=Object.keys(AB).find(x=>v.startsWith(x)); return k?AB[k]:(/^[가-힣]/.test(v)?v.slice(0,2):v.split(' ')[0]); }; const head=n.map(short).join('/'); return head+rest; } // 버튼엔 줄임말(매경/텔레/ADsP), 마우스 올리면 전체 문장
+function certPresetLabel(x,p){ const n=planCertNames(p); if(!n.length||!/자격증\s*\(/.test(x.t)) return x.l; const sp=String(x.l).indexOf(' '); const rest=sp>=0?String(x.l).slice(sp):''; const AB={'컴퓨터활용능력':'컴활','워드프로세서':'워드','사회조사분석사':'사조사','정보처리':'정처','한국사능력':'한국사','CS리더스':'CS리더스'}; const short=v=>{ const k=Object.keys(AB).find(x=>v.startsWith(x)); return k?AB[k]:(/^[가-힣]/.test(v)?v.slice(0,2):v.split(' ')[0]); }; const head=n.map(short).join('/'); return head+rest; } // 버튼엔 줄임말(매경/텔레/ADsP), 마우스 올리면 전체 문장
 let _tplDraft=null;
 function openTplEditor(){
   _tplDraft={regMsg:userTemplates.regMsg||DEFAULT_REG_MSG,
