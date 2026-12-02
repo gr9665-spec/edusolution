@@ -9133,9 +9133,9 @@ function renderPlanEditor(p){
       </div>
       <!-- 자주쓰는 비고 프리셋 -->
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px">
-        ${tplPresets(1).map((x,i)=>`<button class="btn btn-sm" style="font-size:10px;padding:2px 8px" onclick="appendMemoPresetIdx(1,${i})" title="${pmEsc(x.t)}"><i class="ti ti-plus" style="font-size:10px"></i> ${pmEsc(x.l)}</button>`).join('')}
+        ${tplPresets(1).map((x,i)=>`<button class="btn btn-sm" style="font-size:10px;padding:2px 8px" onclick="appendMemoPresetIdx(1,${i})" title="${pmEsc(certPresetText(x.t,p))}"><i class="ti ti-plus" style="font-size:10px"></i> ${pmEsc(certPresetLabel(x,p))}</button>`).join('')}
         <div style="width:100%;border-top:1px dashed #ddd;margin:5px 0 3px;font-size:10px;color:#999;letter-spacing:1px">── 자격증 / 독학사 일정 ──</div>
-        ${tplPresets(2).map((x,i)=>`<button class="btn btn-sm" style="font-size:10px;padding:2px 8px;background:#fffbe6;border-color:#f0c040;color:#7a5700" onclick="appendMemoPresetIdx(2,${i})" title="${pmEsc(x.t)}"><i class="ti ti-plus" style="font-size:10px"></i> ${pmEsc(x.l)}</button>`).join('')}
+        ${tplPresets(2).map((x,i)=>`<button class="btn btn-sm" style="font-size:10px;padding:2px 8px;background:#fffbe6;border-color:#f0c040;color:#7a5700" onclick="appendMemoPresetIdx(2,${i})" title="${pmEsc(certPresetText(x.t,p))}"><i class="ti ti-plus" style="font-size:10px"></i> ${pmEsc(certPresetLabel(x,p))}</button>`).join('')}
         <button class="btn btn-sm" style="font-size:10px;padding:2px 8px;border-style:dashed;color:var(--text2)" onclick="openTplEditor()"><i class="ti ti-pencil" style="font-size:10px"></i> 문구 편집</button>
       </div>
       <textarea id="plan-memo-1"
@@ -9605,7 +9605,11 @@ const DEFAULT_PRESETS2=[
 ];
 function tplPresets(g){ const v=g===2?userTemplates.presets2:userTemplates.presets; return Array.isArray(v)?v:(g===2?DEFAULT_PRESETS2:DEFAULT_PRESETS); }
 function fillTpl(tpl,vals){ return String(tpl).replace(/\{([^{}]+)\}/g,(m,k)=>k in vals?String(vals[k]):m); }
-function appendMemoPresetIdx(g,i){ const x=tplPresets(g)[i]; if(x) appendMemoPreset(x.t); }
+function appendMemoPresetIdx(g,i){ const x=tplPresets(g)[i]; if(x) appendMemoPreset(certPresetText(x.t,curPid&&plans[curPid])); }
+// 비고 문구 안의 '자격증(…)' 부분을 이 플랜 자격증란에 적힌 자격증 이름으로 바꿈 (자격증란이 비어 있으면 문구 그대로)
+function planCertNames(p){ const n=[]; ((p&&p.specials)||[]).filter(sp=>sp&&sp.type==='cert').forEach(sp=>certGroups(sp).forEach(g=>{ const v=String(g.name||'').trim(); if(v&&v!=='자격증'&&!n.includes(v)) n.push(v); })); return n; }
+function certPresetText(t,p){ const n=planCertNames(p); if(!n.length||!/자격증\s*\(/.test(t)) return t; return String(t).replace(/자격증\s*\([^)]*\)/,'자격증('+n.join(', ')+')'); }
+function certPresetLabel(x,p){ const n=planCertNames(p); if(!n.length||!/자격증\s*\(/.test(x.t)) return x.l; const sp=String(x.l).indexOf(' '); const rest=sp>=0?String(x.l).slice(sp):''; const head=n.join('/'); return (head.length<=20?head:'자격증 '+n.length+'개')+rest; }
 let _tplDraft=null;
 function openTplEditor(){
   _tplDraft={regMsg:userTemplates.regMsg||DEFAULT_REG_MSG,
