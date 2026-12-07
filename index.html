@@ -4952,6 +4952,20 @@ ${_lst}
 (분납·추가 결제처럼 따로 저장해야 하면 '확인')`)) return;
     }
   }
+  // 다른 교육원·기수 일정이 섞여 저장되는 것 막기 (예: 경기대 학습자에 '라인 27년도 1-1' 기수 일정을 불러온 채 저장)
+  {
+    const _ek=x=>nk(x).replace(/(원격평생교육원|평생교육원|원격교육원|교육원|원격)$/,'');
+    const _mine=_ek(l.edu)+'|'+nk(l.kisu);
+    const _odd=[...new Set(collectLearnerSchedRows().map(r=>String(r.note||'').split('|')[0].trim()).filter(n=>{
+      if(!n) return false; const m=n.match(/^(.*?)\s*(\d{2}년도.*)$/); return !!m&&(_ek(m[1])+'|'+nk(m[2]))!==_mine; }))];
+    if(_odd.length&&!confirm(`⚠️ 아래 학사일정은 다른 교육원·기수 일정이에요.
+
+불러온 일정: ${_odd.join(', ')}
+이 학습자: ${l.edu||'(교육원 없음)'} ${l.kisu||'(기수 없음)'}
+
+다른 학생 일정을 잘못 불러온 건 아닌지 확인해주세요.
+그래도 이 학습자에게 저장할까요?`)) return;
+  }
   // 이미지 업로드 후 저장
   await uploadPendingImgs(name);
   // 데이터베이스 이미지(fs:)는 학습자 기록엔 위치만 남김 (이미지 자체를 넣으면 내 데이터 문서가 너무 커짐)
