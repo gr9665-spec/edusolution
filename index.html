@@ -8827,17 +8827,39 @@ async function planSplitCheck(){
     if(!currentUser||!fbDb||!PLAN_SPLIT_UIDS.includes(currentUser.uid)) return;
     const uid=currentUser.uid, day=new Date().toLocaleDateString('sv-SE').replace(/-/g,'');
     if(localStorage.getItem('hk_psc_day')===day) return;
-    const [m,u]=await Promise.all([fbDb.collection('userData').doc(uid).get({source:'server'}),fbDb.collection('userPlans').doc(uid).get({source:'server'})]);
-    const M=(m.exists&&m.data().plans)||{};
-    if(!u.exists){ if(Object.keys(M).length) mirrorPlans(uid,M,m.data().lastUpdated); localStorage.setItem('hk_psc_day',day); return; }
-    const U=u.data().plans||{};
-    const onlyMain=Object.keys(M).filter(k=>!(k in U)), onlyUp=Object.keys(U).filter(k=>!(k in M));
-    const diff=Object.keys(M).filter(k=>(k in U)&&cjson(M[k])!==cjson(U[k]));
-    const nm=id=>((M[id]||U[id]||{}).clientName||'')+'|'+id;
-    await fbDb.collection('userBackups').doc(uid+'_psc_'+day).set({ownerUid:uid,kind:'planSplitCheck',at:new Date().toISOString(),
-      mainCount:Object.keys(M).length,upCount:Object.keys(U).length,mainLU:(m.data()||{}).lastUpdated||'',upLU:u.data().lastUpdated||'',
-      onlyMain:onlyMain.slice(0,50).map(nm),onlyUp:onlyUp.slice(0,50).map(nm),diff:diff.slice(0,50).map(nm),
-      fails:LS.get('hk_ps_fail')||[],ok:!onlyMain.length&&!onlyUp.length&&!diff.length},{merge:true});
+    const read=async()=>{
+      const [m,u]=await Promise.all([fbDb.collection('userData').doc(uid).get({source:'server'}),fbDb.collection('userPlans').doc(uid).get({source:'server'})]);
+      const M=(m.exists&&m.data().plans)||{}, U=(u.exists&&u.data().plans)||{};
+      return {m,u,M,U,mainLU:(m.data()||{}).lastUpdated||'',upLU:(u.exists&&u.data().lastUpdated)||'',
+        onlyMain:Object.keys(M).filter(k=>!(k in U)),onlyUp:Object.keys(U).filter(k=>!(k in M)),
+        diff:Object.keys(M).filter(k=>(k in U)&&cjson(M[k])!==cjson(U[k]))};
+    };
+    let r=await read();
+    if(!r.u.exists){ if(Object.keys(r.M).length) mirrorPlans(uid,r.M,r.mainLU); localStorage.setItem('hk_psc_day',day); return; }
+    const bad=x=>x.onlyMain.length+x.onlyUp.length+x.diff.length;
+    const nm=x=>id=>((x.M[id]||x.U[id]||{}).clientName||'')+'|'+id;
+    let first=null;
+    if(bad(r)){
+      // 저장이 진행 중이라 잠깐 다를 수 있음 → 1분 뒤 다시 확인하고, 그때도 다를 때만 진짜 차이로 기록
+      first={at:new Date().toISOString(),onlyMain:r.onlyMain.length,onlyUp:r.onlyUp.length,diff:r.diff.slice(0,20).map(nm(r))};
+      await new Promise(res=>setTimeout(res,60000));
+      r=await read();
+    }
+    const rec={ownerUid:uid,kind:'planSplitCheck',at:new Date().toISOString(),ver:3,
+      mainCount:Object.keys(r.M).length,upCount:Object.keys(r.U).length,mainLU:r.mainLU,upLU:r.upLU,
+      onlyMain:r.onlyMain.slice(0,50).map(nm(r)),onlyUp:r.onlyUp.slice(0,50).map(nm(r)),diff:r.diff.slice(0,50).map(nm(r)),
+      firstCheck:first,fails:LS.get('hk_ps_fail')||[],ok:!bad(r)};
+    if(bad(r)){
+      // 1분 뒤에도 다르면: 지금 화면이 읽는 기존 문서(userData)를 기준으로 userPlans를 다시 맞춤.
+      // 덮어쓰기 전에 userPlans 쪽에만 있거나 내용이 다른 플랜은 이 기록에 사본으로 남김 (최대 20개)
+      const keep={}; r.onlyUp.concat(r.diff).slice(0,20).forEach(k=>{ keep[k]=r.U[k]; });
+      rec.upCopy=keep;
+      try{
+        await fbDb.collection('userPlans').doc(uid).set({plans:r.M,ownerUid:uid,lastUpdated:r.mainLU||new Date().toISOString(),ver:PLAN_SPLIT_VER,count:Object.keys(r.M).length});
+        _psSig[uid]=cjsonHash(r.M); rec.repaired=true;
+      }catch(e){ rec.repaired=false; rec.repairErr=String(e&&e.code||e&&e.message||e); }
+    }
+    await fbDb.collection('userBackups').doc(uid+'_psc_'+day).set(rec,{merge:true});
     localStorage.setItem('hk_psc_day',day);
   }catch(e){ console.warn('planSplitCheck',e); }
 }
