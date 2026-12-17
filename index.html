@@ -9876,7 +9876,7 @@ function generateKakaoMsg(goal){
     }
   }
   if(!degreeWhen&&!isEtc) missing.push('⚠️ 학위 수여 시기 미확인 (비고에 "XX년 X월 학위수여" 입력 또는 학기 일자 확인)');
-  const degreeDate=!isEtc&&degreeWhen?`해당 플랜으로 마무리 후 학위는 ${degreeWhen}에 수여`:'';
+  const degreeDate=!isEtc&&degreeWhen?`해당 플랜으로 마무리 후 학위는 ${degreeWhen}에 수여됩니다.`:'';
   // 학위가 '기타'(기사 응시자격 등)면 응시 시기 문장 — 회차는 직접 입력
   const examKind=/산업기사/.test(custom)?'정기 산업기사':/기사/.test(custom)?'정기기사':'';
   const examLine=isEtc?(examKind?`해당 플랜으로 마무리 후 __년 __회차 ${examKind} 시험부터 응시 가능합니다 :)`:`해당 플랜으로 마무리 후 __부터 응시 가능합니다 :)`):'';
