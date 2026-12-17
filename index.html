@@ -14,6 +14,8 @@
 <link rel="icon" type="image/png" href="hub-icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <style>
+/* 보기 전용 계정(TEAM_ONLY_EMAILS): 팀 현황만 보임 */
+body.team-only .tabs > .tab:not([data-tab="admin"]),body.team-only #tab-groups,body.team-only #btn-reward-settings{display:none!important}
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
   --bg:#ffffff;--bg2:#f4f6fb;--bg3:#eef0f7;
@@ -269,7 +271,7 @@ pre.copy-data{background:var(--bg);border:1px solid var(--border2);border-radius
     <button class="btn btn-sm" id="noti-btn" onclick="toggleNotiPanel()" title="코멘트 알림" style="position:relative;margin-right:8px;padding:4px 9px"><i class="ti ti-bell" style="font-size:16px"></i><span id="noti-count" style="display:none;position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:99px;background:#e03131;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;padding:0 4px"></span></button>
     <div id="noti-panel" style="display:none;position:fixed;top:56px;right:12px;width:min(420px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#fff;border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.18);z-index:120;padding:12px"></div>
     <span class="badge" id="user-badge"><i class="ti ti-user" style="font-size:12px"></i> 상희경 주임</span>
-    <button class="btn btn-sm" onclick="switchTab('settings',null)" style="margin-left:8px"><i class="ti ti-settings"></i> 수당 세팅</button>
+    <button class="btn btn-sm" id="btn-reward-settings" onclick="switchTab('settings',null)" style="margin-left:8px"><i class="ti ti-settings"></i> 수당 세팅</button>
   </div>
 </div>
 
@@ -2139,6 +2141,10 @@ const FIREBASE_CONFIG = {
 // ★★★ 조직장 이메일 — 본인 이메일로 교체하세요 ★★★
 const ADMIN_EMAILS = ["gr9665@gmail.com", "yelim753@naver.com"]; // 관리자 이메일 목록 (여러 명 추가 가능)
 const ADMIN_EMAIL = ADMIN_EMAILS[0]; // 하위 호환용
+// 보기 전용 계정: 로그인하면 '팀 현황'만 보이고, 승인·거절·퇴사·직급변경 못 함 (2026-12-17, 데이터는 그대로)
+const TEAM_ONLY_EMAILS = ["yelim753@naver.com"];
+function isTeamOnly(){ return !!(currentUser&&TEAM_ONLY_EMAILS.includes(currentUser.email)); }
+function teamOnlyBlock(){ if(isTeamOnly()){ alert('보기 전용 계정이에요'); return true; } return false; }
 // ════════════════════════════════════════════════════════
 
 // Firebase 초기화
@@ -2181,6 +2187,12 @@ function initFirebase(){
           const data=doc.exists?doc.data():{};
           if(data.retired){
             alert('퇴사 처리된 계정이에요. 관리자에게 문의해주세요.');
+            fbAuth.signOut();
+            return;
+          }
+          // 접속 차단(blocked): 데이터는 그대로 두고 로그인만 막음
+          if(data.blocked){
+            alert('접속 권한이 없는 계정이에요. 관리자에게 문의해주세요.');
             fbAuth.signOut();
             return;
           }
@@ -2325,6 +2337,8 @@ async function showApp(){
     }
   }
 
+  document.body.classList.toggle('team-only',isTeamOnly());
+  if(isTeamOnly()){ switchTab('admin',tabElOf('admin')); return; }
   renderDashboard();
   restoreLastTab();
 }
@@ -3514,13 +3528,14 @@ function renderAdminMembers(){
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);font-weight:600">
         ${m.name||'-'}
         ${isPending?'<span style="font-size:10px;background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b44;border-radius:99px;padding:1px 6px;margin-left:4px">승인대기</span>':''}
+        ${m.blocked?'<span style="font-size:10px;background:#e0313122;color:#e03131;border:1px solid #e0313144;border-radius:99px;padding:1px 6px;margin-left:4px">접속차단</span>':''}
       </td>
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)">${m.email||'-'}</td>
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);text-align:center">
-        <select style="font-size:12px;padding:3px 7px;border-radius:99px;border:1px solid ${rc}44;background:${rc}11;color:${rc};font-weight:600;cursor:pointer"
+        ${isTeamOnly()?`<span style="font-size:12px;padding:3px 9px;border-radius:99px;border:1px solid ${rc}44;background:${rc}11;color:${rc};font-weight:600">${m.rank||'-'}</span>`:`<select style="font-size:12px;padding:3px 7px;border-radius:99px;border:1px solid ${rc}44;background:${rc}11;color:${rc};font-weight:600;cursor:pointer"
           onchange="updateMemberRank('${m.uid}',this.value)">
           ${V2_RANKS.map(r=>`<option value="${r}" ${m.rank===r?'selected':''}>${r}</option>`).join('')}
-        </select>
+        </select>`}
       </td>
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);text-align:center">
         <span class="pill pill-blue">${learnerCount}명</span>
@@ -3528,7 +3543,7 @@ function renderAdminMembers(){
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);text-align:center;min-width:110px">${storageCell(m._kb)}</td>
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);text-align:center;font-size:12px;color:var(--text2)">${(m.createdAt||'').split('T')[0]||'-'}</td>
       <td style="padding:9px 12px;border-bottom:1px solid var(--border);text-align:center;display:flex;gap:4px;justify-content:center">
-        ${isPending
+        ${isTeamOnly()?`<button class="btn btn-sm" style="font-size:11px" onclick="viewMemberDetail('${m.uid}')"><i class="ti ti-eye"></i> 상세</button>`:isPending
           ?`<button class="btn btn-sm" style="font-size:11px;color:var(--green)" onclick="approveMember('${m.uid}')"><i class="ti ti-check"></i> 승인</button>
              <button class="btn btn-sm" style="font-size:11px;color:var(--red)" onclick="rejectMember('${m.uid}')"><i class="ti ti-x"></i> 거절</button>`
           :`<button class="btn btn-sm" style="font-size:11px" onclick="viewMemberDetail('${m.uid}')"><i class="ti ti-eye"></i> 상세</button>
@@ -3589,6 +3604,7 @@ function auditMember(d){
 }
 // ── 데이터 점검 추가 항목 (보기 전용): 최근 5개월 학습자 기준 입력 실수 ──
 function auditOpenLearner(enc){
+  if(teamOnlyBlock()) return;
   const [id,name,kisu,start]=JSON.parse(decodeURIComponent(enc));
   const i=learners.findIndex(l=>(l.id||'')===id&&l.name===name&&(l.kisu||'')===kisu&&(l.start||'')===start);
   if(i<0){ alert('학습자를 찾지 못했어요. 새로고침 후 다시 열어주세요.'); return; }
@@ -3669,6 +3685,7 @@ function openDataAudit(){
 }
 
 async function approveMember(uid){
+  if(teamOnlyBlock()) return;
   if(!fbDb) return;
   try{
     await fbDb.collection('userData').doc(uid).set({approved:true},{merge:true});
@@ -3679,6 +3696,7 @@ async function approveMember(uid){
   }catch(e){alert('승인 실패: '+e.message);}
 }
 async function rejectMember(uid){
+  if(teamOnlyBlock()) return;
   if(!confirm('이 멤버의 가입 승인을 거절할까요?')) return;
   if(!fbDb) return;
   try{
@@ -3705,6 +3723,7 @@ function downloadRetireBackup(name,data){
   }catch(e){ console.warn('백업 다운로드 실패',e); }
 }
 async function finalizeRetire(uid){
+  if(teamOnlyBlock()) return;
   const at=new Date().toISOString();
   await fbDb.collection('userData').doc(uid).set({approved:false,retired:true,retiredAt:at});
   await fbDb.collection('users').doc(uid).set({approved:false,retired:true,retiredAt:at},{merge:true}).catch(()=>{});
@@ -3712,6 +3731,7 @@ async function finalizeRetire(uid){
   renderAdminMembers();
 }
 async function retireMember(uid){
+  if(teamOnlyBlock()) return;
   const m=allMembersData[uid]; if(!m||!fbDb) return;
   if(ADMIN_EMAILS.includes(m.email)||uid===currentUser?.uid){alert('관리자 계정은 퇴사 처리할 수 없어요');return;}
   const name=m.name||m.email||uid;
@@ -3805,6 +3825,7 @@ async function transferAndRetire(uid,name,src,tuid){
 }
 
 async function updateMemberRank(uid, newRank){
+  if(teamOnlyBlock()) return;
   if(!fbDb) return;
   try {
     await fbDb.collection('users').doc(uid).update({rank: newRank});
@@ -4258,6 +4279,7 @@ function mCardifyAll(){ M_CARD_TBODIES.forEach(id=>mCardify(document.getElementB
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
 })();
 function switchTab(name,el){
+  if(isTeamOnly()&&name!=='admin'){ name='admin'; el=tabElOf('admin'); }
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tabs > .tab').forEach(t=>t.classList.remove('active'));
   document.getElementById('panel-'+name).classList.add('active');
