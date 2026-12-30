@@ -2358,9 +2358,9 @@ async function loadUserData(){
         DEFAULT_REWARDS_CURRENT = Object.assign({}, RANK_REWARDS[currentUserRank]);
       }
     }
-    const doc=await fbDb.collection('userData').doc(uid).get();
+    const [doc,_upSnap]=await Promise.all([fbDb.collection('userData').doc(uid).get(),readUserPlans(uid)]);
     if(doc.exists){
-      const d=doc.data();
+      const d=withSplitPlans(uid,doc.data(),_upSnap,'load');
       if(d.learners)    learners=d.learners;
       if(d.schedules){
         schedules=d.schedules;
@@ -2999,12 +2999,13 @@ async function runSaveToFirebase(){
     const docRef=fbDb.collection('userData').doc(currentUser.uid);
     try{
       // 다른 기기/탭에서 먼저 저장한 변경사항이 있는지 확인 (동시저장 덮어쓰기 방지)
-      const snap=await docRef.get({source:'server'}).catch(()=>null);
+      const [snap,_upSnap]=await Promise.all([docRef.get({source:'server'}).catch(()=>null),readUserPlans(currentUser.uid,{source:'server'})]);
+      const _svData=snap&&snap.exists?withSplitPlans(currentUser.uid,snap.data(),_upSnap,'save'):null; // 플랜은 userPlans 것 (3단계)
       if(snap && snap.exists){
-        const serverLastUpdated=snap.data().lastUpdated||null;
+        const serverLastUpdated=_svData.lastUpdated||null;
         if(_loadedLastUpdated && serverLastUpdated && serverLastUpdated!==_loadedLastUpdated && !_myWrites.has(serverLastUpdated)){
           // 다른 곳에서 바뀐 항목과 여기서 바꾼 항목이 다르면 조용히 합쳐서 저장 (같은 항목을 양쪽에서 고쳤을 때만 물어봄)
-          const _mg=mergeRemoteChanges(snap.data());
+          const _mg=mergeRemoteChanges(_svData);
           if(_mg.ok){ applyMergedChanges(_mg); _loadedLastUpdated=serverLastUpdated; }
           else {
           const ok=confirm('다른 기기(또는 탭)에서 먼저 저장한 변경사항이 있어요.\n지금 저장하면 그 변경사항이 덮어써질 수 있어요.\n\n계속 저장할까요?\n(취소 후 새로고침하면 최신 데이터를 먼저 확인할 수 있어요)');
@@ -3013,10 +3014,10 @@ async function runSaveToFirebase(){
         }
       }
       autoLinkPlans(); autoLinkProspects(); syncProspectPlans(); autoPaidPlans(); stripLearnerImgData();
-      if(snap&&snap.exists){ backupServerState(snap.data()); keepServerOnlyItems(snap.data()); }
+      if(_svData){ backupServerState(_svData); keepServerOnlyItems(_svData); }
       // 저장 시각은 항상 서버 기록보다 뒤로(기기 시계가 늦어도) — 서버 규칙이 '더 옛날 시각' 저장을 거절함
       let newLastUpdated=new Date().toISOString();
-      { const _sl=snap&&snap.exists&&snap.data().lastUpdated; if(_sl&&_sl>=newLastUpdated) newLastUpdated=new Date(Date.parse(_sl)+1).toISOString(); }
+      { const _sl=_svData&&_svData.lastUpdated; if(_sl&&_sl>=newLastUpdated) newLastUpdated=new Date(Date.parse(_sl)+1).toISOString(); }
       _myWrites.add(newLastUpdated);
       // mergeFields: 아래 항목은 통째로 덮어씀 (merge:true는 칸을 지운 게 서버에 반영되지 않아 새로고침하면 되살아났음)
       //            나머지 문서 항목(승인·퇴사 정보 등)은 그대로 둠
@@ -3028,7 +3029,7 @@ async function runSaveToFirebase(){
       };
       Object.keys(_payload).forEach(k=>{ if(_payload[k]===undefined) delete _payload[k]; });
       // 안전장치: 서버엔 있는데 이 화면에선 비어 있는 묶음(아직 못 불러온 경우 등)은 이번 저장에서 건드리지 않음
-      const _sv=snap&&snap.exists?snap.data():{};
+      const _sv=_svData||{};
       ['plans','seasons','dailyNotes','userTemplates','rewardTable'].forEach(k=>{
         const loc=_payload[k], srv=_sv[k];
         if(loc&&typeof loc==='object'&&!Object.keys(loc).length&&srv&&typeof srv==='object'&&Object.keys(srv).length) delete _payload[k];
@@ -3036,8 +3037,10 @@ async function runSaveToFirebase(){
       // 데이터가 1MB(저장 한도)에 가까워지면 미리 알림 — 넘으면 저장이 거부됨
       try{ const kb=Math.round(new Blob([JSON.stringify(_payload)]).size/1024);
         if(kb>900&&!window._sizeWarned){ window._sizeWarned=true; showToast(`⚠️ 내 데이터가 ${kb}KB예요. 1,000KB를 넘으면 저장이 안 돼요 — 팀장님께 알려주세요`); } }catch(e){}
-      await docRef.set(_payload, {mergeFields:Object.keys(_payload)});
-      if(_payload.plans) mirrorPlans(currentUser.uid,_payload.plans,newLastUpdated);
+      if(!(await saveWithSplitPlans(docRef,_payload,_upSnap,newLastUpdated))){
+        await docRef.set(_payload, {mergeFields:Object.keys(_payload)});
+        if(_payload.plans) mirrorPlans(currentUser.uid,_payload.plans,newLastUpdated);
+      }
       if(_saveReq===_reqAtStart) try{ localStorage.removeItem('hk_unsaved'); }catch(e){} // 그 사이 새 수정이 없을 때만
       _loadedLastUpdated=newLastUpdated;
       setSaveBase(Object.assign({},_sv,_payload));
@@ -8954,7 +8957,11 @@ function deleteCurPlan(){
     delete plans[deletedPid]; curPid=null; LS.set('hk_plans',plans);
     if(currentUser&&fbDb){
       const upd={}; upd[`plans.${deletedPid}`]=firebase.firestore.FieldValue.delete();
-      fbDb.collection('userData').doc(currentUser.uid).update(upd).then(()=>mirrorPlans(currentUser.uid,plans,new Date().toISOString())).catch(()=>saveToFirebase());
+      const uid=currentUser.uid, mainRef=fbDb.collection('userData').doc(uid);
+      const mainOnly=()=>mainRef.update(upd).then(()=>mirrorPlans(uid,plans,new Date().toISOString()));
+      (planReadSplit(uid)
+        ? fbDb.batch().update(mainRef,upd).update(fbDb.collection('userPlans').doc(uid),Object.assign({count:Object.keys(plans).length,lastUpdated:new Date().toISOString()},upd)).commit().then(()=>{ delete _psSig[uid]; }).catch(mainOnly)
+        : mainOnly()).catch(()=>saveToFirebase());
     }
     renderPlanList();
     document.getElementById('plan-body').innerHTML='<div class="empty" style="margin-top:80px"><i class="ti ti-clipboard-list" style="font-size:40px;display:block;margin-bottom:12px;opacity:.25"></i>플랜을 선택하거나 새로 작성해주세요</div>';
@@ -8966,11 +8973,44 @@ function deleteCurPlan(){
 // 3) 저장 안 된 플랜: 새로고침 때 이 기기에만 있던 플랜 내용을 따로 보관 → 플랜표 탭에서 복구
 const _delPlanIds=new Set(), _delLearnerIds=new Set();
 // ── 플랜표 나눠 저장 (2단계: 기존 문서에 저장 + userPlans/{uid}에 같은 플랜을 한 번 더 저장) ──
-// 읽기는 아직 기존 문서(userData)에서만 함. userPlans 저장이 실패해도 기본 저장에는 영향 없음(기록만 남김).
+// 읽기는 PLAN_READ_UIDS만 userPlans, 나머지는 기존 문서(userData). userPlans 저장이 실패해도 기본 저장에는 영향 없음(기록만 남김).
 // 대상: 아래 네 분만. userPlans 규칙: 지우기 금지, 한 번에 10개 넘게 줄면 거절.
 const PLAN_SPLIT_UIDS=['esOGUkmQ4Ob084oySUcfm36BZ7u1','g3fHw9xnm3ctmkvK3CZl3Eiiz1n2','SnPn4igNEDV2Ko9bSiSOYA1ee163','uEKCtobcZMWDRDSfUKViDzfhxSr2'];
 const PLAN_SPLIT_VER=2;
 const _psSig={};
+// ── 3단계(2026-12-30): 아래 계정은 플랜을 userPlans에서 읽고, 저장은 두 문서에 한 묶음(batch)으로 함께 함 ──
+// 두 문서가 다르면(옛 탭이 저장한 경우 등) 항상 저장되는 기존 문서(userData)를 씀 → 옛 플랜으로 되돌아가지 않음
+const PLAN_READ_UIDS=['esOGUkmQ4Ob084oySUcfm36BZ7u1'];
+const planReadSplit=uid=>PLAN_READ_UIDS.includes(uid);
+function planReadLog(kind,extra){ try{ const r=LS.get('hk_ps_read')||{}; r[kind]=(r[kind]||0)+1; if(extra) r.last=Object.assign({at:new Date().toISOString(),kind},extra); LS.set('hk_ps_read',r); }catch(e){} }
+function readUserPlans(uid,opt){
+  if(!planReadSplit(uid)) return Promise.resolve(null);
+  return fbDb.collection('userPlans').doc(uid).get(opt||{}).catch(e=>{ planReadLog('readFail',{e:String(e&&e.code||e)}); return null; });
+}
+function withSplitPlans(uid,d,up,where){
+  if(!planReadSplit(uid)||!d) return d;
+  const U=up&&up.exists?up.data().plans:null;
+  if(!U) return d;
+  if(d.plans&&cjson(d.plans)!==cjson(U)){
+    planReadLog('main',{where,main:Object.keys(d.plans).length,up:Object.keys(U).length});
+    try{ localStorage.removeItem('hk_psc_day'); }catch(e){} // 대조·재복사를 다시 하게
+    return d;
+  }
+  planReadLog('up');
+  return Object.assign({},d,{plans:U});
+}
+// 두 문서를 한 번에 저장(둘 다 되거나 둘 다 안 됨). 묶음 저장이 거절되면 false → 예전 방식으로 저장
+async function saveWithSplitPlans(docRef,payload,up,lu){
+  const uid=currentUser.uid;
+  if(!planReadSplit(uid)||!payload.plans||!up) return false;
+  if(up.exists&&cjson(up.data().plans)===cjson(payload.plans)) { await docRef.set(payload,{mergeFields:Object.keys(payload)}); return true; }
+  try{
+    const b=fbDb.batch();
+    b.set(docRef,payload,{mergeFields:Object.keys(payload)});
+    b.set(fbDb.collection('userPlans').doc(uid),{plans:payload.plans,ownerUid:uid,lastUpdated:lu,ver:PLAN_SPLIT_VER,count:Object.keys(payload.plans).length});
+    await b.commit(); _psSig[uid]=cjsonHash(payload.plans); planReadLog('batch'); return true;
+  }catch(e){ console.warn('묶음 저장 실패 → 기존 방식으로 저장:',e); delete _psSig[uid]; planReadLog('batchFail',{e:String(e&&e.code||e)}); return false; }
+}
 function mirrorPlans(uid,P,lu){
   try{
     if(!fbDb||!uid||!PLAN_SPLIT_UIDS.includes(uid)||!P||typeof P!=='object') return;
@@ -9009,7 +9049,7 @@ async function planSplitCheck(){
     const rec={ownerUid:uid,kind:'planSplitCheck',at:new Date().toISOString(),ver:3,
       mainCount:Object.keys(r.M).length,upCount:Object.keys(r.U).length,mainLU:r.mainLU,upLU:r.upLU,
       onlyMain:r.onlyMain.slice(0,50).map(nm(r)),onlyUp:r.onlyUp.slice(0,50).map(nm(r)),diff:r.diff.slice(0,50).map(nm(r)),
-      firstCheck:first,fails:LS.get('hk_ps_fail')||[],ok:!bad(r)};
+      firstCheck:first,fails:LS.get('hk_ps_fail')||[],readLog:LS.get('hk_ps_read')||null,ok:!bad(r)};
     if(bad(r)){
       // 1분 뒤에도 다르면: 지금 화면이 읽는 기존 문서(userData)를 기준으로 userPlans를 다시 맞춤.
       // 덮어쓰기 전에 userPlans 쪽에만 있거나 내용이 다른 플랜은 이 기록에 사본으로 남김 (최대 20개)
